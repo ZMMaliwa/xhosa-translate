@@ -2,7 +2,7 @@
 
 An AI translator that checks a curated **isiXhosa glossary** before every translation. It uses **vector search** to find the right glossary terms even when the words carry different prefixes and suffixes, and gives them to the model as approved vocabulary (retrieval-augmented generation, RAG).
 
-**Live demo:** _coming soon_
+**Live demo:** https://xhosa-translate.onrender.com (free hosting, so the first load after a quiet spell can take ~50 seconds)
 
 ![screenshot](docs/screenshot.png)
 
