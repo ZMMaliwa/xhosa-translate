@@ -1,0 +1,90 @@
+import json
+
+import pytest
+from rest_framework.test import APIClient
+
+from translator import services
+from translator.models import GlossaryTerm, Translation
+
+
+@pytest.fixture
+def client():
+    return APIClient()
+
+
+@pytest.fixture(autouse=True)
+def no_ai(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    services.invalidate_index()
+
+
+@pytest.mark.django_db
+def test_seed_glossary_is_loaded():
+    assert GlossaryTerm.objects.filter(xhosa="enkosi", english="thank you").exists()
+
+
+@pytest.mark.django_db
+def test_translate_without_ai_returns_glossary_matches(client):
+    r = client.post("/api/translate/", {"text": "Enkosi utitshala", "direction": "xh-en"}, format="json")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mode"] == "glossary-only"
+    assert {t["xhosa"] for t in body["terms"]} >= {"enkosi", "utitshala"}
+    assert Translation.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_translate_with_ai_uses_glossary_in_prompt(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    seen = {}
+
+    def fake_llm(system, user):
+        seen["user"] = user
+        return 'Sure: {"translation": "Thank you, teacher", "notes": [], "confidence": "high"}'
+
+    monkeypatch.setattr(services, "_call_llm", fake_llm)
+    r = client.post("/api/translate/", {"text": "Enkosi utitshala", "direction": "xh-en"}, format="json")
+    body = r.json()
+    assert body["mode"] == "ai"
+    assert body["translation"] == "Thank you, teacher"
+    assert "utitshala | English: teacher" in seen["user"]
+
+
+@pytest.mark.django_db
+def test_bad_ai_reply_falls_back_to_glossary(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(services, "_call_llm", lambda s, u: "not json")
+    body = client.post("/api/translate/", {"text": "Enkosi", "direction": "xh-en"}, format="json").json()
+    assert body["mode"] == "glossary-only"
+    assert "AI translation failed" in body["notes"][0]
+
+
+@pytest.mark.django_db
+def test_validation(client):
+    r = client.post("/api/translate/", {"text": "", "direction": "fr-en"}, format="json")
+    assert r.status_code == 400
+    assert set(r.json()) == {"text", "direction"}
+
+
+@pytest.mark.django_db
+def test_added_term_is_used_immediately(client):
+    r = client.post(
+        "/api/glossary/",
+        {"xhosa": "iwebhusayithi", "english": "website", "domain": "tech"},
+        format="json",
+    )
+    assert r.status_code == 201
+    body = client.post("/api/translate/", {"text": "My website", "direction": "en-xh"}, format="json").json()
+    assert "iwebhusayithi" in {t["xhosa"] for t in body["terms"]}
+
+
+@pytest.mark.django_db
+def test_glossary_search(client):
+    results = client.get("/api/glossary/?q=school").json()["results"]
+    assert [t["xhosa"] for t in results] == ["isikolo"]
+
+
+def test_parse_model_json_normalises_fields():
+    data = services.parse_model_json(json.dumps({"translation": "x", "notes": "one", "confidence": "?"}))
+    assert data["notes"] == ["one"] and data["confidence"] == "medium"

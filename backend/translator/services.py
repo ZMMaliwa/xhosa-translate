@@ -1,0 +1,169 @@
+"""Translation pipeline: retrieve glossary terms, then translate with an LLM."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+
+import httpx
+from django.db.models import Count, Max
+
+from .models import GlossaryTerm
+from .retrieval import Doc, VectorIndex
+
+# Each server process keeps its own index and rebuilds it when the glossary's
+# signature (row count + latest edit) changes, so all processes stay in sync.
+_index_state: dict = {"signature": None, "indexes": None}
+
+
+# ---------- retrieval ----------
+
+def _build_indexes() -> dict[str, VectorIndex]:
+    terms = list(GlossaryTerm.objects.values("id", "xhosa", "english"))
+    return {
+        # For isiXhosa input we search the isiXhosa side, and vice versa.
+        "xh-en": VectorIndex([Doc(t["id"], t["xhosa"]) for t in terms]),
+        "en-xh": VectorIndex([Doc(t["id"], t["english"]) for t in terms]),
+    }
+
+
+def _signature():
+    agg = GlossaryTerm.objects.aggregate(n=Count("id"), latest=Max("updated_at"))
+    return (agg["n"], agg["latest"])
+
+
+def get_indexes() -> dict[str, VectorIndex]:
+    sig = _signature()
+    if _index_state["signature"] != sig or _index_state["indexes"] is None:
+        _index_state.update(signature=sig, indexes=_build_indexes())
+    return _index_state["indexes"]
+
+
+def invalidate_index() -> None:
+    _index_state.update(signature=None, indexes=None)
+
+
+def retrieve_terms(text: str, direction: str) -> list[tuple[GlossaryTerm, float]]:
+    hits = get_indexes()[direction].search_sentence(text)
+    by_id = GlossaryTerm.objects.in_bulk([h.id for h in hits])
+    return [(by_id[h.id], h.score) for h in hits if h.id in by_id]
+
+
+# ---------- LLM ----------
+
+SYSTEM_PROMPT = """You are a careful professional translator between isiXhosa and English, \
+working for South African users.
+Rules:
+- Translate naturally and faithfully. Keep names, numbers and formatting.
+- A GLOSSARY of approved terms is provided. When a source word matches a glossary entry \
+(including inflected forms with different prefixes or suffixes), use the glossary translation.
+- Use correct isiXhosa noun-class agreement (prefixes) and standard orthography.
+- If something is ambiguous (e.g. singular vs plural 'you', formality), choose the most likely \
+reading and explain the choice in "notes".
+- Reply with JSON only: {"translation": string, "notes": [string], "confidence": "high"|"medium"|"low"}"""
+
+
+def _glossary_block(terms: list[tuple[GlossaryTerm, float]]) -> str:
+    if not terms:
+        return "(no matching glossary terms)"
+    lines = []
+    for t, _ in terms:
+        extra = f" ({t.part_of_speech})" if t.part_of_speech else ""
+        note = f" — {t.notes}" if t.notes else ""
+        lines.append(f"- isiXhosa: {t.xhosa} | English: {t.english}{extra}{note}")
+    return "\n".join(lines)
+
+
+def ai_provider() -> str | None:
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    if os.environ.get("OPENAI_API_KEY"):
+        return "openai"
+    return None
+
+
+def _call_llm(system: str, user: str) -> str:
+    provider = ai_provider()
+    with httpx.Client(timeout=45) as client:
+        if provider == "anthropic":
+            r = client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": os.environ["ANTHROPIC_API_KEY"],
+                    "anthropic-version": "2023-06-01",
+                },
+                json={
+                    "model": os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+                    "max_tokens": 1500,
+                    "system": system,
+                    "messages": [{"role": "user", "content": user}],
+                },
+            )
+            r.raise_for_status()
+            return "".join(b.get("text", "") for b in r.json().get("content", []))
+        if provider == "openai":
+            r = client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
+                json={
+                    "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                },
+            )
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"]
+    raise RuntimeError("No AI provider configured")
+
+
+def parse_model_json(text: str) -> dict:
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("Model did not return JSON")
+    data = json.loads(text[start : end + 1])
+    if not isinstance(data.get("translation"), str):
+        raise ValueError("Missing 'translation'")
+    notes = data.get("notes") or []
+    data["notes"] = [str(n) for n in notes] if isinstance(notes, list) else [str(notes)]
+    if data.get("confidence") not in ("high", "medium", "low"):
+        data["confidence"] = "medium"
+    return data
+
+
+# ---------- pipeline ----------
+
+@dataclass
+class Result:
+    translation: str
+    mode: str  # "ai" or "glossary-only"
+    terms: list[tuple[GlossaryTerm, float]]
+    notes: list[str] = field(default_factory=list)
+    confidence: str | None = None
+
+
+def translate(text: str, direction: str) -> Result:
+    terms = retrieve_terms(text, direction)
+
+    if ai_provider():
+        src, tgt = ("isiXhosa", "English") if direction == "xh-en" else ("English", "isiXhosa")
+        user = (
+            f"Translate from {src} to {tgt}.\n\nGLOSSARY:\n{_glossary_block(terms)}\n\n"
+            f'TEXT:\n"""{text}"""'
+        )
+        try:
+            data = parse_model_json(_call_llm(SYSTEM_PROMPT, user))
+            return Result(data["translation"], "ai", terms, data["notes"], data["confidence"])
+        except (httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            fallback_note = f"AI translation failed ({exc.__class__.__name__}); showing glossary matches only."
+        else:  # pragma: no cover
+            fallback_note = ""
+    else:
+        fallback_note = "AI is not configured, so only glossary matches are shown."
+
+    # Glossary-only mode: list the matched terms so the tool is still useful offline.
+    side = "english" if direction == "xh-en" else "xhosa"
+    lines = [f"{getattr(t, 'xhosa' if side == 'english' else 'english')} → {getattr(t, side)}" for t, _ in terms]
+    return Result("\n".join(lines) or "No glossary matches found.", "glossary-only", terms, [fallback_note])

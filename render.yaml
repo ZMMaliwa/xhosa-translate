@@ -1,0 +1,32 @@
+# Render Blueprint: one free web service. Django serves the API and the built React app.
+services:
+  - type: web
+    name: xhosa-translate
+    runtime: python
+    plan: free
+    buildCommand: >-
+      cd frontend && npm ci && npm run build &&
+      cd ../backend && pip install -r requirements.txt &&
+      python manage.py collectstatic --noinput && python manage.py migrate
+    startCommand: cd backend && gunicorn config.wsgi --workers 2 --timeout 60
+    healthCheckPath: /api/health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: NODE_VERSION
+        value: "22"
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        value: localhost
+      # Add one of these in the Render dashboard to turn on AI translation:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      # Optional: a PostgreSQL URL (Render, Neon or Supabase) to keep added terms and history
+      # across deploys. Without it, SQLite is used and the seed glossary is reloaded each deploy.
+      - key: DATABASE_URL
+        sync: false
