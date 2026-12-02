@@ -8,3 +8,5 @@ node_modules/
 frontend/dist/
 *.tsbuildinfo
 .pytest_cache/
+backend/mt_models/
+*.tar.gz

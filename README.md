@@ -1,6 +1,6 @@
 # isiXhosa ⇄ English AI Translator
 
-An AI translator that checks a curated **isiXhosa glossary** before every translation. It uses **vector search** to find the right glossary terms even when the words carry different prefixes and suffixes, and gives them to the model as approved vocabulary (retrieval-augmented generation, RAG).
+A **free, open-source** isiXhosa ⇄ English translator. It runs the Helsinki-NLP **OPUS-MT** neural translation models inside the app (no paid API) and checks every translation against a curated **isiXhosa glossary**. A **vector search** finds the right glossary words even when they carry different prefixes and suffixes.
 
 **Live demo:** https://xhosa-translate.onrender.com (free hosting, so the first load after a quiet spell can take ~50 seconds)
 
@@ -8,12 +8,13 @@ An AI translator that checks a curated **isiXhosa glossary** before every transl
 
 ## Features
 
-- **Translate both ways** between isiXhosa and English, with confidence levels and notes on ambiguous choices (e.g. singular vs plural "you")
-- **Glossary-aware (RAG):** the matched glossary terms are put into the prompt, and the model must use them
+- **Translate both ways** between isiXhosa and English with neural machine translation that costs nothing to run
+- **Glossary checking:** if the model doesn't use an approved glossary word, the app points it out (e.g. *"utitshala" is usually "teacher"*)
 - **Handles isiXhosa word changes:** *abantwana*, *bantwana* and *umntwana* all find each other, and the locative *esikolweni* ("at school") finds *isikolo*
 - **Editable glossary:** add terms in the UI and they are used in the very next translation
-- **Works without AI:** if no key is set, or the model fails, it shows the glossary matches instead of an error
-- **Rate-limited public API** to protect the paid AI key
+- **Keeps working:** if the model fails, it shows the glossary matches instead of an error
+- **Optional LLM:** add an Anthropic, OpenAI or AI Gateway key to translate with a large language model instead (glossary put into the prompt, RAG)
+- **Rate-limited public API**
 
 ## Tech stack
 
@@ -21,10 +22,11 @@ An AI translator that checks a curated **isiXhosa glossary** before every transl
 |---|---|
 | Backend | Python 3.13, Django 6, Django REST Framework |
 | Retrieval | Character n-gram TF-IDF vectors with cosine similarity, in pure Python |
-| AI | Vercel AI Gateway (with model fallback), Anthropic or OpenAI; JSON output that is checked before use |
+| Translation | Helsinki-NLP OPUS-MT (MarianMT) models, quantised to int8 and run with CTranslate2 + SentencePiece |
+| Optional LLM | Anthropic, OpenAI or Vercel AI Gateway; JSON output that is checked before use |
 | Frontend | React 19, TypeScript, Vite |
 | Database | SQLite locally, PostgreSQL in production (`DATABASE_URL`) |
-| Testing / CI | pytest + pytest-django, GitHub Actions (backend tests, migrations check, frontend build) |
+| Testing / CI | pytest + pytest-django; GitHub Actions for tests and the frontend build, plus a workflow that converts the models and publishes them as a release |
 | Hosting | Render (one web service; Django serves the built React app through WhiteNoise) |
 
 ## How it works
@@ -35,9 +37,10 @@ React UI ──POST /api/translate/──► Django REST view
                                    ├─ retrieval.py  split the text into words and word pairs,
                                    │                build character n-gram vectors,
                                    │                cosine-match them against the glossary
-                                   ├─ services.py   prompt = rules + matched glossary terms + text
-                                   │                → LLM → check the JSON → result
-                                   │                (no key, or a bad reply → glossary-only result)
+                                   ├─ mt.py         split into sentences → SentencePiece → OPUS-MT
+                                   │                (CTranslate2, int8) → detokenise
+                                   ├─ services.py   check the translation against the glossary terms
+                                   │                (paid LLM only if a key is set; glossary-only if the model fails)
                                    └─ models.py     save the translation and the terms used
 ```
 
@@ -51,6 +54,14 @@ Three refinements keep the matches accurate:
 - **Filters:** English stopwords are ignored, two-word phrases must score at least 0.75, and for each word only matches close to its best match are kept.
 
 I wrote it in plain Python rather than calling an embeddings API. A glossary of a few thousand terms fits easily in memory, and this way the search is free, fast, works offline and needs no other service. Each server process rebuilds its index when the glossary's signature (row count + latest edit time) changes.
+
+### Why OPUS-MT + CTranslate2?
+
+- **Free and open:** the OPUS-MT models (CC-BY 4.0) are trained on public parallel text, so there are no per-request costs or API keys.
+- **Fits a free server:** CTranslate2 with int8 quantisation makes each model about 4x smaller and faster than the original PyTorch version. Both directions fit in Render's free 512 MB of memory, and the app needs neither PyTorch nor Transformers at runtime.
+- **Converted once, in CI:** the `Build translation models` GitHub Actions workflow downloads the models from Hugging Face, converts them, runs a quick test translation, and publishes them as a GitHub Release asset. At deploy time `scripts/fetch_models.py` downloads that file using the standard library only.
+
+The trade-off: OPUS-MT is weaker than a large language model on informal or very long text, which is why the glossary check and the optional LLM mode exist.
 
 ## API
 
@@ -72,7 +83,7 @@ cd xhosa-translate
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 cd backend
-export ANTHROPIC_API_KEY=...        # optional; without it you get glossary-only mode
+python scripts/fetch_models.py      # downloads the free translation models (~160 MB)
 python manage.py migrate            # creates the DB and loads the seed glossary
 python manage.py runserver          # API on http://127.0.0.1:8000
 
@@ -86,7 +97,7 @@ To edit or delete glossary terms, create an admin user (`python manage.py create
 
 ## Deploy (Render)
 
-`render.yaml` is a Render Blueprint. On Render, go to **New → Blueprint**, pick this repo, then add `AI_GATEWAY_API_KEY` (from Vercel → AI Gateway → API Keys), `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in the service's Environment tab. Set `DATABASE_URL` to a Postgres database so that added terms and history survive redeploys.
+`render.yaml` is a Render Blueprint. On Render, go to **New → Blueprint** and pick this repo. The build downloads the translation models, and nothing needs to be paid for. To use an LLM instead, add `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `AI_GATEWAY_API_KEY` in the service's Environment tab. Set `DATABASE_URL` to a Postgres database so that added terms and history survive redeploys.
 
 ## About the glossary
 
@@ -98,3 +109,7 @@ The starter glossary (`backend/translator/seed_glossary.json`) holds about 50 co
 - Use the corrections people make as feedback, to grow the glossary over time
 - Add isiZulu and Sesotho with a separate glossary per language
 - Compare the character n-gram search against multilingual embeddings on a small test set
+
+## Credits
+
+Translation models: [Helsinki-NLP/opus-mt-xh-en](https://huggingface.co/Helsinki-NLP/opus-mt-xh-en) and [opus-mt-en-xh](https://huggingface.co/Helsinki-NLP/opus-mt-en-xh) by the Language Technology Research Group at the University of Helsinki (CC-BY 4.0).

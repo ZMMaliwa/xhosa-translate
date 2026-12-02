@@ -4,7 +4,7 @@ import { Glossary } from "./components/Glossary";
 import { api, type HistoryItem } from "./lib/api";
 
 export default function App() {
-  const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
+  const [engine, setEngine] = useState<"ai" | "opus-mt" | "glossary" | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
 
   const loadHistory = useCallback(() => {
@@ -12,7 +12,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    api.health().then((h) => setAiEnabled(h.ai)).catch(() => setAiEnabled(false));
+    api.health().then((h) => setEngine(h.engine)).catch(() => setEngine("glossary"));
     loadHistory();
   }, [loadHistory]);
 
@@ -21,12 +21,12 @@ export default function App() {
       <header>
         <h1>isiXhosa ⇄ English AI Translator</h1>
         <p className="muted">
-          An AI translator that checks a curated isiXhosa glossary first, so it uses the right words even when they
-          appear with different prefixes and suffixes.
+          Free, open-source machine translation (Helsinki-NLP OPUS-MT) checked against a curated isiXhosa glossary.
+          Vector search finds the right glossary words even when they appear with different prefixes and suffixes.
         </p>
       </header>
 
-      <Translator aiEnabled={aiEnabled} onTranslated={loadHistory} />
+      <Translator engine={engine} onTranslated={loadHistory} />
 
       <div className="two-col">
         <Glossary />
@@ -39,7 +39,7 @@ export default function App() {
                 <span className="tag">{h.direction === "xh-en" ? "XH → EN" : "EN → XH"}</span>
                 <div>
                   <div>{h.source_text}</div>
-                  <div className="muted small">{h.mode === "ai" ? h.translated_text : "(glossary only)"}</div>
+                  <div className="muted small">{h.mode === "glossary-only" ? "(glossary only)" : h.translated_text}</div>
                 </div>
               </li>
             ))}
@@ -48,7 +48,7 @@ export default function App() {
       </div>
 
       <footer className="muted small">
-        Built by Zukisa Maliwa with Django REST Framework, React, TypeScript and an LLM API.{" "}
+        Built by Zukisa Maliwa with Django REST Framework, React, TypeScript, CTranslate2 and OPUS-MT.{" "}
         <a href="https://github.com/ZMMaliwa/xhosa-translate">Source on GitHub</a>
       </footer>
     </main>

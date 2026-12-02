@@ -11,7 +11,11 @@ const LABEL: Record<Direction, [string, string]> = {
   "en-xh": ["English", "isiXhosa"],
 };
 
-export function Translator({ aiEnabled, onTranslated }: { aiEnabled: boolean | null; onTranslated: () => void }) {
+type Engine = "ai" | "opus-mt" | "glossary" | null;
+
+const MODE_LABEL = { ai: "AI + glossary", mt: "Free model (OPUS-MT)", "glossary-only": "Glossary only" } as const;
+
+export function Translator({ engine, onTranslated }: { engine: Engine; onTranslated: () => void }) {
   const [direction, setDirection] = useState<Direction>("xh-en");
   const [text, setText] = useState("");
   const [result, setResult] = useState<TranslateResult | null>(null);
@@ -36,7 +40,7 @@ export function Translator({ aiEnabled, onTranslated }: { aiEnabled: boolean | n
 
   function swap() {
     setDirection((d) => (d === "xh-en" ? "en-xh" : "xh-en"));
-    if (result?.mode === "ai") setText(result.translation);
+    if (result && result.mode !== "glossary-only") setText(result.translation);
     setResult(null);
   }
 
@@ -90,17 +94,15 @@ export function Translator({ aiEnabled, onTranslated }: { aiEnabled: boolean | n
           {!loading && !result && <p className="muted">The {to} translation will appear here.</p>}
           {!loading && result && (
             <>
-              {result.mode === "ai" ? (
+              {result.mode !== "glossary-only" ? (
                 <p className="translation">{result.translation}</p>
               ) : (
                 <pre className="glossary-only">{result.translation}</pre>
               )}
               <div className="meta">
-                <span className={`badge ${result.mode === "ai" ? "ai" : "plain"}`}>
-                  {result.mode === "ai" ? "AI + glossary" : "Glossary only"}
-                </span>
+                <span className={`badge ${result.mode === "glossary-only" ? "plain" : "ai"}`}>{MODE_LABEL[result.mode]}</span>
                 {result.confidence && <span className={`badge conf-${result.confidence}`}>{result.confidence} confidence</span>}
-                {result.mode === "ai" && (
+                {result.mode !== "glossary-only" && (
                   <button className="link" onClick={copy}>
                     {copied ? "Copied" : "Copy"}
                   </button>
@@ -123,7 +125,9 @@ export function Translator({ aiEnabled, onTranslated }: { aiEnabled: boolean | n
           {loading ? "Translating…" : "Translate"}
         </button>
         <span className="muted small">
-          Ctrl + Enter to translate{aiEnabled === false && " · AI is off, so only glossary matches are shown"}
+          Ctrl + Enter to translate
+          {engine === "glossary" && " · translation model not loaded, so only glossary matches are shown"}
+          {engine === "opus-mt" && " · the first translation after a quiet spell takes a few seconds while the model loads"}
         </span>
       </div>
       {error && <p className="error">{error}</p>}
@@ -132,7 +136,7 @@ export function Translator({ aiEnabled, onTranslated }: { aiEnabled: boolean | n
         <div className="terms">
           <h3>Glossary terms found</h3>
           <p className="muted small">
-            Found by vector search over the glossary and given to the AI as approved terms. The score is cosine
+            Found by vector search over the glossary and used to check the translation. The score is cosine
             similarity (1.0 = exact).
           </p>
           <table>

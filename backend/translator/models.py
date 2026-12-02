@@ -41,7 +41,7 @@ class Translation(models.Model):
     direction = models.CharField(max_length=5, choices=Direction.choices)
     source_text = models.TextField()
     translated_text = models.TextField()
-    mode = models.CharField(max_length=20, help_text="ai or glossary-only")
+    mode = models.CharField(max_length=20, help_text="ai, mt or glossary-only")
     terms_used = models.ManyToManyField(GlossaryTerm, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

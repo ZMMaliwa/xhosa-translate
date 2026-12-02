@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import httpx
 from django.db.models import Count, Max
 
+from . import mt
 from .models import GlossaryTerm
 from .retrieval import Doc, VectorIndex
 
@@ -181,15 +182,39 @@ def parse_model_json(text: str) -> dict:
 @dataclass
 class Result:
     translation: str
-    mode: str  # "ai" or "glossary-only"
+    mode: str  # "ai", "mt" (free model) or "glossary-only"
     terms: list[tuple[GlossaryTerm, float]]
     notes: list[str] = field(default_factory=list)
     confidence: str | None = None
 
 
+def glossary_check(translation: str, terms: list[tuple[GlossaryTerm, float]], direction: str) -> list[str]:
+    """
+    Machine translation can't be told which words to use, so check its output
+    instead: for each strongly matched glossary term, note when the approved
+    translation doesn't appear.
+    """
+    target_side = "english" if direction == "xh-en" else "xhosa"
+    source_side = "xhosa" if direction == "xh-en" else "english"
+    out = translation.lower()
+    notes = []
+    for term, score in terms:
+        if score < 0.8:
+            continue
+        approved = getattr(term, target_side)
+        # Compare on the first 4 letters of each word, so inflected forms still count
+        # (e.g. "isikolo" vs "esikolweni" would fail, but "children" vs "children's" passes).
+        words = approved.lower().replace("to ", "", 1).split()
+        if not all(w[:4] in out for w in words):
+            notes.append(f'Glossary: "{getattr(term, source_side)}" is usually "{approved}".')
+    return notes
+
+
 def translate(text: str, direction: str) -> Result:
     terms = retrieve_terms(text, direction)
+    notes: list[str] = []
 
+    # 1) Paid LLM, only if a key was deliberately configured.
     if ai_provider():
         src, tgt = ("isiXhosa", "English") if direction == "xh-en" else ("English", "isiXhosa")
         user = (
@@ -200,13 +225,19 @@ def translate(text: str, direction: str) -> Result:
             data = parse_model_json(_call_llm(SYSTEM_PROMPT, user))
             return Result(data["translation"], "ai", terms, data["notes"], data["confidence"])
         except (httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError) as exc:
-            fallback_note = f"AI translation failed ({exc.__class__.__name__}); showing glossary matches only."
-        else:  # pragma: no cover
-            fallback_note = ""
-    else:
-        fallback_note = "AI is not configured, so only glossary matches are shown."
+            notes.append(f"AI translation failed ({exc.__class__.__name__}); used the free model instead.")
 
-    # Glossary-only mode: list the matched terms so the tool is still useful offline.
+    # 2) Free offline model (default).
+    if mt.is_available(direction):
+        try:
+            translation = mt.translate(text, direction)
+            return Result(translation, "mt", terms, notes + glossary_check(translation, terms, direction))
+        except Exception as exc:  # model errors shouldn't take the whole request down
+            notes.append(f"Translation model failed ({exc.__class__.__name__}).")
+    else:
+        notes.append("The translation model isn't installed, so only glossary matches are shown.")
+
+    # 3) Glossary-only: list the matched terms so the tool is still useful.
     side = "english" if direction == "xh-en" else "xhosa"
     lines = [f"{getattr(t, 'xhosa' if side == 'english' else 'english')} → {getattr(t, side)}" for t, _ in terms]
-    return Result("\n".join(lines) or "No glossary matches found.", "glossary-only", terms, [fallback_note])
+    return Result("\n".join(lines) or "No glossary matches found.", "glossary-only", terms, notes)

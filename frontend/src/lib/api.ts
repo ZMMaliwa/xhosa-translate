@@ -13,7 +13,7 @@ export interface Term {
 export interface TranslateResult {
   id: number;
   translation: string;
-  mode: "ai" | "glossary-only";
+  mode: "ai" | "mt" | "glossary-only";
   notes: string[];
   confidence: "high" | "medium" | "low" | null;
   terms: Term[];
@@ -54,5 +54,5 @@ export const api = {
   addTerm: (term: Omit<Term, "id" | "score">) =>
     request<Term>("/api/glossary/", { method: "POST", body: JSON.stringify(term) }),
   history: () => request<HistoryItem[]>("/api/history/"),
-  health: () => request<{ ok: boolean; ai: boolean }>("/api/health/"),
+  health: () => request<{ ok: boolean; ai: boolean; mt: boolean; engine: "ai" | "opus-mt" | "glossary" }>("/api/health/"),
 };

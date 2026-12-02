@@ -10,7 +10,7 @@ from .serializers import GlossaryTermSerializer, TranslateRequestSerializer, Tra
 
 
 class TranslateThrottle(AnonRateThrottle):
-    rate = "30/hour"  # protects the paid AI key on a public demo
+    rate = "60/hour"  # keeps a free 512 MB server responsive on a public demo
 
 
 @api_view(["POST"])
@@ -44,7 +44,14 @@ def translate(request):
 
 @api_view(["GET"])
 def health(request):
-    return Response({"ok": True, "ai": services.ai_provider() is not None})
+    return Response(
+        {
+            "ok": True,
+            "ai": services.ai_provider() is not None,
+            "mt": services.mt.is_available(),
+            "engine": "ai" if services.ai_provider() else ("opus-mt" if services.mt.is_available() else "glossary"),
+        }
+    )
 
 
 class GlossaryViewSet(

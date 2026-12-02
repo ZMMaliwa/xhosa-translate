@@ -112,3 +112,45 @@ def test_gateway_falls_back_to_next_model(client, monkeypatch):
     body = client.post("/api/translate/", {"text": "Enkosi", "direction": "xh-en"}, format="json").json()
     assert body["mode"] == "ai" and body["translation"] == "Thank you"
     assert len(calls) == 2 and calls[0] != calls[1]
+
+
+@pytest.mark.django_db
+def test_free_model_is_used_by_default(client, monkeypatch):
+    from translator import mt
+
+    monkeypatch.setattr(mt, "is_available", lambda direction=None: True)
+    monkeypatch.setattr(mt, "translate", lambda text, direction: "Thank you, teacher.")
+    body = client.post("/api/translate/", {"text": "Enkosi utitshala", "direction": "xh-en"}, format="json").json()
+    assert body["mode"] == "mt"
+    assert body["translation"] == "Thank you, teacher."
+    assert body["notes"] == []  # both glossary words were used
+
+
+@pytest.mark.django_db
+def test_glossary_check_flags_unused_terms(client, monkeypatch):
+    from translator import mt
+
+    monkeypatch.setattr(mt, "is_available", lambda direction=None: True)
+    monkeypatch.setattr(mt, "translate", lambda text, direction: "Thanks, educator.")
+    body = client.post("/api/translate/", {"text": "Enkosi utitshala", "direction": "xh-en"}, format="json").json()
+    assert body["mode"] == "mt"
+    assert any('"utitshala" is usually "teacher"' in n for n in body["notes"])
+
+
+@pytest.mark.django_db
+def test_model_crash_falls_back_to_glossary(client, monkeypatch):
+    from translator import mt
+
+    def boom(text, direction):
+        raise RuntimeError("bad model")
+
+    monkeypatch.setattr(mt, "is_available", lambda direction=None: True)
+    monkeypatch.setattr(mt, "translate", boom)
+    body = client.post("/api/translate/", {"text": "Enkosi", "direction": "xh-en"}, format="json").json()
+    assert body["mode"] == "glossary-only"
+    assert "Translation model failed" in body["notes"][0]
+
+
+def test_health_reports_engine(client):
+    body = client.get("/api/health/").json()
+    assert body["engine"] in ("ai", "opus-mt", "glossary")

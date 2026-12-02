@@ -7,8 +7,11 @@ services:
     buildCommand: >-
       cd frontend && npm ci && npm run build &&
       cd ../backend && pip install -r requirements.txt &&
+      python scripts/fetch_models.py &&
       python manage.py collectstatic --noinput && python manage.py migrate
-    startCommand: cd backend && gunicorn config.wsgi --workers 2 --timeout 60
+    # One worker so the two translation models are loaded once (free plan: 512 MB RAM);
+    # threads let it serve several requests at a time.
+    startCommand: cd backend && gunicorn config.wsgi --workers 1 --threads 4 --timeout 120
     healthCheckPath: /api/health/
     envVars:
       - key: PYTHON_VERSION
@@ -21,8 +24,8 @@ services:
         generateValue: true
       - key: DJANGO_ALLOWED_HOSTS
         value: localhost
-      # Add one of these in the Render dashboard to turn on AI translation
-      # (AI_GATEWAY_API_KEY = a Vercel AI Gateway key, which includes free monthly credit):
+      # Translation uses the free OPUS-MT models by default. Optionally, add one of
+      # these to use a paid LLM instead:
       - key: AI_GATEWAY_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY

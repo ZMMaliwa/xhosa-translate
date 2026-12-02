@@ -1,0 +1,47 @@
+name: Build translation models
+# Downloads the free Helsinki-NLP OPUS-MT isiXhosa models, converts them to
+# CTranslate2 int8, and publishes them as a release asset for the app to download.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - backend/scripts/download_models.py
+      - backend/requirements-build.txt
+      - .github/workflows/models.yml
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install conversion tools
+        run: pip install -r backend/requirements-build.txt
+      - name: Download and convert models
+        run: python backend/scripts/download_models.py
+      - name: Smoke test
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import os
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+          from translator import mt
+          for d, text in [("xh-en", "Molweni, ninjani?"), ("en-xh", "Thank you, teacher.")]:
+              print(d, "->", mt.translate(text, d))
+          PY
+      - name: Package
+        run: tar -czf mt_models.tar.gz -C backend/mt_models .
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view models-v1 >/dev/null 2>&1 || \
+            gh release create models-v1 --title "Translation models (OPUS-MT, CTranslate2 int8)" \
+              --notes "Converted from Helsinki-NLP/opus-mt-xh-en and opus-mt-en-xh (CC-BY 4.0)."
+          gh release upload models-v1 mt_models.tar.gz --clobber
