@@ -19,7 +19,7 @@ export default function App() {
   return (
     <main>
       <header>
-        <h1>isiXhosa ⇄ English AI Translator</h1>
+        <h1>isiXhosa ⇄ English Translator</h1>
         <p className="muted">
           Free, open-source machine translation (Helsinki-NLP OPUS-MT) checked against a curated isiXhosa glossary.
           Vector search finds the right glossary words even when they appear with different prefixes and suffixes.

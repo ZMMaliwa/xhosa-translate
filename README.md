@@ -1,4 +1,4 @@
-# isiXhosa ⇄ English AI Translator
+# isiXhosa ⇄ English Translator
 
 A **free, open-source** isiXhosa ⇄ English translator. It runs the Helsinki-NLP **OPUS-MT** neural translation models inside the app (no paid API) and checks every translation against a curated **isiXhosa glossary**. A **vector search** finds the right glossary words even when they carry different prefixes and suffixes.
 
