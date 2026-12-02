@@ -21,7 +21,7 @@ An AI translator that checks a curated **isiXhosa glossary** before every transl
 |---|---|
 | Backend | Python 3.13, Django 6, Django REST Framework |
 | Retrieval | Character n-gram TF-IDF vectors with cosine similarity, in pure Python |
-| AI | Anthropic Claude or OpenAI API, JSON output that is checked before use |
+| AI | Vercel AI Gateway (with model fallback), Anthropic or OpenAI; JSON output that is checked before use |
 | Frontend | React 19, TypeScript, Vite |
 | Database | SQLite locally, PostgreSQL in production (`DATABASE_URL`) |
 | Testing / CI | pytest + pytest-django, GitHub Actions (backend tests, migrations check, frontend build) |
@@ -86,7 +86,7 @@ To edit or delete glossary terms, create an admin user (`python manage.py create
 
 ## Deploy (Render)
 
-`render.yaml` is a Render Blueprint. On Render, go to **New → Blueprint**, pick this repo, then add `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in the service's Environment tab. Set `DATABASE_URL` to a Postgres database so that added terms and history survive redeploys.
+`render.yaml` is a Render Blueprint. On Render, go to **New → Blueprint**, pick this repo, then add `AI_GATEWAY_API_KEY` (from Vercel → AI Gateway → API Keys), `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in the service's Environment tab. Set `DATABASE_URL` to a Postgres database so that added terms and history survive redeploys.
 
 ## About the glossary
 

@@ -14,8 +14,8 @@ def client():
 
 @pytest.fixture(autouse=True)
 def no_ai(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
     services.invalidate_index()
 
 
@@ -88,3 +88,27 @@ def test_glossary_search(client):
 def test_parse_model_json_normalises_fields():
     data = services.parse_model_json(json.dumps({"translation": "x", "notes": "one", "confidence": "?"}))
     assert data["notes"] == ["one"] and data["confidence"] == "medium"
+
+
+@pytest.mark.django_db
+def test_gateway_falls_back_to_next_model(client, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "k")
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model = json.loads(request.content)["model"]
+        calls.append(model)
+        if len(calls) == 1:
+            return httpx.Response(403, text="model not available")
+        content = json.dumps({"translation": "Thank you", "notes": [], "confidence": "high"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        services.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler))
+    )
+    body = client.post("/api/translate/", {"text": "Enkosi", "direction": "xh-en"}, format="json").json()
+    assert body["mode"] == "ai" and body["translation"] == "Thank you"
+    assert len(calls) == 2 and calls[0] != calls[1]

@@ -74,12 +74,53 @@ def _glossary_block(terms: list[tuple[GlossaryTerm, float]]) -> str:
     return "\n".join(lines)
 
 
+# Vercel AI Gateway: one OpenAI-compatible endpoint for many models. Models are
+# tried in order, so if one isn't on the current plan the next one is used.
+GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions"
+
+
+def gateway_models() -> list[str]:
+    models = [
+        os.environ.get("AI_GATEWAY_MODEL", ""),
+        "google/gemini-2.5-flash-lite",
+        "anthropic/claude-haiku-4.5",
+        "openai/gpt-5-nano",
+    ]
+    return [m for m in models if m]
+
+
 def ai_provider() -> str | None:
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "anthropic"
     if os.environ.get("OPENAI_API_KEY"):
         return "openai"
+    if os.environ.get("AI_GATEWAY_API_KEY"):
+        return "gateway"
     return None
+
+
+def _call_gateway(client: httpx.Client, system: str, user: str) -> str:
+    last: httpx.Response | None = None
+    for model in gateway_models():
+        r = client.post(
+            GATEWAY_URL,
+            headers={"Authorization": f"Bearer {os.environ['AI_GATEWAY_API_KEY']}"},
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            },
+        )
+        if r.is_success:
+            return r.json()["choices"][0]["message"]["content"]
+        last = r
+        if r.status_code in (401, 402):  # account-level problem: other models won't help
+            break
+    assert last is not None
+    last.raise_for_status()
+    raise RuntimeError("unreachable")
 
 
 def _call_llm(system: str, user: str) -> str:
@@ -116,6 +157,8 @@ def _call_llm(system: str, user: str) -> str:
             )
             r.raise_for_status()
             return r.json()["choices"][0]["message"]["content"]
+        if provider == "gateway":
+            return _call_gateway(client, system, user)
     raise RuntimeError("No AI provider configured")
 
 

@@ -21,7 +21,10 @@ services:
         generateValue: true
       - key: DJANGO_ALLOWED_HOSTS
         value: localhost
-      # Add one of these in the Render dashboard to turn on AI translation:
+      # Add one of these in the Render dashboard to turn on AI translation
+      # (AI_GATEWAY_API_KEY = a Vercel AI Gateway key, which includes free monthly credit):
+      - key: AI_GATEWAY_API_KEY
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: OPENAI_API_KEY
