@@ -159,3 +159,18 @@ def test_health_reports_engine(client):
 def test_health_check_is_never_throttled(client):
     for _ in range(80):  # more than the 60/hour anonymous limit
         assert client.get("/api/health/").status_code == 200
+
+
+@pytest.mark.django_db
+def test_glossary_check_accepts_correct_inflections(client, monkeypatch):
+    # Real OPUS-MT output: locative "esikolweni" and vocative "titshala" are correct forms.
+    from translator import mt
+
+    monkeypatch.setattr(mt, "is_available", lambda direction=None: True)
+    monkeypatch.setattr(mt, "translate", lambda t, d: "Abantwana baya esikolweni. Enkosi, titshala.")
+    body = client.post(
+        "/api/translate/",
+        {"text": "The children are going to school. Thank you, teacher.", "direction": "en-xh"},
+        format="json",
+    ).json()
+    assert body["notes"] == []

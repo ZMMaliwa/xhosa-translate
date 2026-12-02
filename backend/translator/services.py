@@ -10,7 +10,7 @@ from django.db.models import Count, Max
 
 from . import mt
 from .models import GlossaryTerm
-from .retrieval import Doc, VectorIndex
+from .retrieval import EN_STOPWORDS, Doc, VectorIndex, text_contains_word
 
 # Each server process keeps its own index and rebuilds it when the glossary's
 # signature (row count + latest edit) changes, so all processes stay in sync.
@@ -192,20 +192,17 @@ def glossary_check(translation: str, terms: list[tuple[GlossaryTerm, float]], di
     """
     Machine translation can't be told which words to use, so check its output
     instead: for each strongly matched glossary term, note when the approved
-    translation doesn't appear.
+    translation (or an inflected form of it) doesn't appear.
     """
     target_side = "english" if direction == "xh-en" else "xhosa"
     source_side = "xhosa" if direction == "xh-en" else "english"
-    out = translation.lower()
     notes = []
     for term, score in terms:
         if score < 0.8:
             continue
         approved = getattr(term, target_side)
-        # Compare on the first 4 letters of each word, so inflected forms still count
-        # (e.g. "isikolo" vs "esikolweni" would fail, but "children" vs "children's" passes).
-        words = approved.lower().replace("to ", "", 1).split()
-        if not all(w[:4] in out for w in words):
+        words = [w for w in approved.lower().split() if w not in EN_STOPWORDS] or approved.lower().split()
+        if not all(text_contains_word(translation, w) for w in words):
             notes.append(f'Glossary: "{getattr(term, source_side)}" is usually "{approved}".')
     return notes
 

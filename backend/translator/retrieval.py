@@ -130,3 +130,28 @@ class VectorIndex:
                     best[hit.id] = max(best.get(hit.id, 0.0), hit.score)
         ranked = sorted(best.items(), key=lambda kv: kv[1], reverse=True)[:k]
         return [Hit(i, s) for i, s in ranked]
+
+
+def word_similarity(a: str, b: str) -> float:
+    """Cosine similarity of two words' character n-grams (no IDF), e.g. isikolo vs sikolo."""
+    ga, gb = ngrams(a), ngrams(b)
+    if not ga or not gb:
+        return 0.0
+    dot = sum(c * gb.get(g, 0) for g, c in ga.items())
+    na = math.sqrt(sum(c * c for c in ga.values()))
+    nb = math.sqrt(sum(c * c for c in gb.values()))
+    return dot / (na * nb)
+
+
+def text_contains_word(text: str, word: str, threshold: float = 0.5) -> bool:
+    """
+    True if `text` contains `word` or an inflected form of it. Each word in the
+    text is also tried in its morphological variants, so the locative
+    "esikolweni" counts as "isikolo" and the vocative "titshala" as "utitshala".
+    """
+    word = normalise(word)
+    for candidate in _word_re.findall(normalise(text)):
+        for variant in word_variants(candidate):
+            if variant == word or word_similarity(variant, word) >= threshold:
+                return True
+    return False

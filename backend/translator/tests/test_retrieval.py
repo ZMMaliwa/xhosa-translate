@@ -1,4 +1,4 @@
-from translator.retrieval import Doc, VectorIndex, ngrams, word_variants
+from translator.retrieval import Doc, VectorIndex, ngrams, text_contains_word, word_variants
 
 DOCS = [
     Doc(1, "umntwana"), Doc(2, "abantwana"), Doc(3, "isikolo"),
@@ -47,3 +47,10 @@ def test_two_word_phrases_need_a_strong_match():
     index = VectorIndex([Doc(1, "molweni"), Doc(2, "isikolo"), Doc(3, "hamba kakuhle")])
     assert 1 not in ids(index.search_sentence("baya esikolweni"))
     assert ids(index.search_sentence("Hamba kakuhle!"))[0] == 3
+
+
+def test_text_contains_inflected_forms():
+    assert text_contains_word("Abantwana baya esikolweni.", "isikolo")  # locative
+    assert text_contains_word("Enkosi, titshala.", "utitshala")  # vocative
+    assert text_contains_word("The children go to school.", "children")
+    assert not text_contains_word("Enkosi, titshala.", "isibhedlele")
