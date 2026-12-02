@@ -43,6 +43,7 @@ def translate(request):
 
 
 @api_view(["GET"])
+@throttle_classes([])  # the host polls this every few seconds; never rate-limit it
 def health(request):
     return Response(
         {

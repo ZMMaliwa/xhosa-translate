@@ -154,3 +154,8 @@ def test_model_crash_falls_back_to_glossary(client, monkeypatch):
 def test_health_reports_engine(client):
     body = client.get("/api/health/").json()
     assert body["engine"] in ("ai", "opus-mt", "glossary")
+
+
+def test_health_check_is_never_throttled(client):
+    for _ in range(80):  # more than the 60/hour anonymous limit
+        assert client.get("/api/health/").status_code == 200
