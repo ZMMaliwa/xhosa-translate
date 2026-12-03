@@ -274,3 +274,4 @@ a { color: var(--accent-strong); text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+[hidden] { display: none !important; }
